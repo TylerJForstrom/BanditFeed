@@ -1,5 +1,5 @@
-/* BanditFeed frontend. Talks to the FastAPI backend, redraws Chart.js panels
-   after every action. */
+/* BanditFeed frontend. It uses the FastAPI backend when available, and falls
+   back to a browser-side static demo on hosts like Netlify. */
 
 const ALG_LABELS = {
   linucb: "LinUCB",
@@ -39,15 +39,373 @@ const state = {
   regretLoaded: false,
   lastPick: null,
   batchSize: 6,
+  staticMode: false,
+};
+
+const STATIC_ALGORITHMS = [
+  "linucb",
+  "thompson",
+  "neural_linucb",
+  "epsilon_greedy",
+  "random",
+];
+
+function dot(a, b) {
+  let out = 0;
+  for (let i = 0; i < a.length; i += 1) out += Number(a[i]) * Number(b[i]);
+  return out;
+}
+
+function identity(n, scale = 1) {
+  return Array.from({ length: n }, (_, r) =>
+    Array.from({ length: n }, (_, c) => (r === c ? scale : 0)),
+  );
+}
+
+function matVec(m, v) {
+  return m.map((row) => dot(row, v));
+}
+
+function diagStd(m) {
+  return m.map((row, i) => Math.sqrt(Math.max(0, Number(row[i] || 0))));
+}
+
+function seededRandom(seed) {
+  let x = seed >>> 0;
+  return () => {
+    x = (1664525 * x + 1013904223) >>> 0;
+    return x / 2 ** 32;
+  };
+}
+
+function shuffledIndexes(n, seed = Date.now()) {
+  const rng = seededRandom(seed);
+  const arr = Array.from({ length: n }, (_, i) => i);
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function createClientModel(algorithm, d) {
+  if (algorithm === "random") {
+    return { algorithm, d, n_updates: 0, rng: seededRandom(Date.now()) };
+  }
+  if (algorithm === "thompson") {
+    return {
+      algorithm,
+      d,
+      Sigma: identity(d),
+      scaledB: Array(d).fill(0),
+      mu: Array(d).fill(0),
+      noiseVar: 0.25 ** 2,
+      n_updates: 0,
+    };
+  }
+  return {
+    algorithm,
+    d,
+    A_inv: identity(d),
+    b: Array(d).fill(0),
+    theta: Array(d).fill(0),
+    alpha: algorithm === "epsilon_greedy" ? 0 : 1,
+    n_updates: 0,
+  };
+}
+
+function explainClientModel(model, contexts) {
+  if (model.algorithm === "random") {
+    return contexts.map(() => ({ score: model.rng(), note: "random" }));
+  }
+  if (model.algorithm === "thompson") {
+    return contexts.map((x) => {
+      const mean = dot(x, model.mu);
+      const sx = matVec(model.Sigma, x);
+      const std = Math.sqrt(Math.max(0, dot(sx, x)));
+      return { mean, std, score: mean + std };
+    });
+  }
+  return contexts.map((x) => {
+    const exploit = dot(x, model.theta);
+    if (model.algorithm === "epsilon_greedy") {
+      return { score: exploit, epsilon: 0.1 };
+    }
+    const ax = matVec(model.A_inv, x);
+    const explore = model.alpha * Math.sqrt(Math.max(0, dot(ax, x)));
+    return { exploit, explore, score: exploit + explore };
+  });
+}
+
+function updateClientModel(model, x, reward) {
+  if (model.algorithm === "random") {
+    model.n_updates += 1;
+    return;
+  }
+  if (model.algorithm === "thompson") {
+    const sx = matVec(model.Sigma, x);
+    const denom = model.noiseVar + dot(x, sx);
+    for (let r = 0; r < model.d; r += 1) {
+      for (let c = 0; c < model.d; c += 1) {
+        model.Sigma[r][c] -= (sx[r] * sx[c]) / denom;
+      }
+      model.scaledB[r] += (Number(reward) / model.noiseVar) * Number(x[r]);
+    }
+    model.mu = matVec(model.Sigma, model.scaledB);
+    model.n_updates += 1;
+    return;
+  }
+
+  const ax = matVec(model.A_inv, x);
+  const denom = 1 + dot(x, ax);
+  for (let r = 0; r < model.d; r += 1) {
+    for (let c = 0; c < model.d; c += 1) {
+      model.A_inv[r][c] -= (ax[r] * ax[c]) / denom;
+    }
+    model.b[r] += Number(reward) * Number(x[r]);
+  }
+  model.theta = matVec(model.A_inv, model.b);
+  model.n_updates += 1;
+}
+
+function clientBeliefs(model) {
+  if (model.algorithm === "random") {
+    return { name: "random", n_updates: model.n_updates };
+  }
+  if (model.algorithm === "thompson") {
+    return {
+      name: "thompson",
+      theta: model.mu,
+      theta_std: diagStd(model.Sigma),
+      n_updates: model.n_updates,
+    };
+  }
+  return {
+    name: model.algorithm,
+    theta: model.theta,
+    theta_std: diagStd(model.A_inv),
+    n_updates: model.n_updates,
+    alpha: model.alpha,
+  };
+}
+
+function breakdownScore(row) {
+  return Number(row.score ?? row.mean ?? 0);
+}
+
+function staticMatchScore(score, allScores, rank, k, hasFeedback) {
+  if (!hasFeedback) return Math.round(58 + 10 * (1 - rank / Math.max(1, k - 1)));
+  const low = Math.min(...allScores);
+  const high = Math.max(...allScores);
+  const scaled = high <= low + 1e-9
+    ? 1 - rank / Math.max(1, k - 1)
+    : (Number(score) - low) / (high - low);
+  return Math.round(55 + 44 * Math.max(0, Math.min(1, scaled)));
+}
+
+function staticDecisionLabel(row, hasFeedback) {
+  if (!hasFeedback) return "Taste probe";
+  if ("exploit" in row && "explore" in row) {
+    return Number(row.explore) > Math.abs(Number(row.exploit)) * 1.25
+      ? "Exploring"
+      : "Recommended";
+  }
+  if ("mean" in row && "std" in row) {
+    return Number(row.std) > Math.max(0.12, Math.abs(Number(row.mean)) * 1.25)
+      ? "Exploring"
+      : "Recommended";
+  }
+  if (row.note === "random") return "Random baseline";
+  return "Recommended";
+}
+
+function staticRankingReason(item, row, hasFeedback) {
+  const topic = item.dominant_topic || "this topic";
+  const length = item.length_bucket || "this length";
+  if (!hasFeedback) return `Learning whether you like ${topic} and ${length} articles.`;
+  if ("exploit" in row && "explore" in row) {
+    return staticDecisionLabel(row, hasFeedback) === "Exploring"
+      ? `Testing uncertain ground around ${topic} articles.`
+      : `Ranked high from learned ${topic} and ${length} signals.`;
+  }
+  if ("mean" in row && "std" in row) {
+    return staticDecisionLabel(row, hasFeedback) === "Exploring"
+      ? `Sampling ${topic} because uncertainty is still useful.`
+      : `Posterior mean favors this ${topic} article.`;
+  }
+  if (row.note === "random") return "Shown by the random baseline for comparison.";
+  return `Ranked high by the current ${topic} score.`;
+}
+
+const staticBackend = {
+  itemsData: null,
+  sessions: new Map(),
+  cursor: 0,
+  order: [],
+
+  async ensureItems() {
+    if (this.itemsData) return this.itemsData;
+    const res = await fetch("/data/generated/items.json");
+    if (!res.ok) throw new Error("Static article catalog not found.");
+    this.itemsData = await res.json();
+    this.order = shuffledIndexes(this.itemsData.items.length);
+    return this.itemsData;
+  },
+
+  async request(path, opts = {}) {
+    const data = await this.ensureItems();
+    const url = new URL(path, window.location.origin);
+    const pathname = url.pathname;
+
+    if (pathname === "/api/items_meta") {
+      return {
+        topics: data.topics,
+        length_buckets: data.length_buckets,
+        feature_dim: data.feature_dim,
+        n_items: data.items.length,
+      };
+    }
+
+    if (pathname === "/api/algorithms") {
+      return { algorithms: STATIC_ALGORITHMS, default: "linucb" };
+    }
+
+    if (pathname === "/api/session") {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      const algorithm = STATIC_ALGORITHMS.includes(body.algorithm)
+        ? body.algorithm
+        : "linucb";
+      if (this.cursor >= data.items.length) {
+        this.order = shuffledIndexes(data.items.length);
+        this.cursor = 0;
+      }
+      const step = Math.max(1, Math.min(state.batchSize, data.items.length));
+      const offset = this.cursor;
+      this.cursor += step;
+      const sid = `static-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      this.sessions.set(sid, {
+        algorithm,
+        model: createClientModel(algorithm, Number(data.feature_dim || 10)),
+        displayed: new Set(),
+        freshOrder: this.order.slice(offset).concat(this.order.slice(0, offset)),
+        rewards: [],
+        itemIds: [],
+        createdAt: Math.floor(Date.now() / 1000),
+      });
+      return { session_id: sid, algorithm, created_at: Math.floor(Date.now() / 1000) };
+    }
+
+    if (pathname.startsWith("/api/feed/")) {
+      const sid = decodeURIComponent(pathname.replace("/api/feed/", ""));
+      const session = this.sessions.get(sid);
+      if (!session) throw new Error("session not found");
+      const k = Number(url.searchParams.get("k") || state.batchSize);
+      const candidateIdx = data.items
+        .map((_, i) => i)
+        .filter((i) => !session.displayed.has(i));
+      const contexts = candidateIdx.map((i) => data.items[i].feature_vector.map(Number));
+      const breakdown = explainClientModel(session.model, contexts);
+      const scores = breakdown.map(breakdownScore);
+      const isFresh = session.rewards.length === 0 && session.displayed.size === 0;
+      let localOrder;
+      if (isFresh) {
+        const topItems = session.freshOrder.filter((i) => candidateIdx.includes(i)).slice(0, k);
+        localOrder = topItems.map((i) => candidateIdx.indexOf(i));
+      } else if (session.algorithm === "epsilon_greedy" && Math.random() < 0.1) {
+        localOrder = shuffledIndexes(candidateIdx.length).slice(0, k);
+      } else {
+        localOrder = breakdown
+          .map((row, i) => ({ i, score: breakdownScore(row) }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, k)
+          .map((row) => row.i);
+      }
+
+      return {
+        items: localOrder.map((localI, rank) => {
+          const itemIdx = candidateIdx[localI];
+          session.displayed.add(itemIdx);
+          const row = breakdown[localI];
+          const item = { ...data.items[itemIdx] };
+          item.rank = rank;
+          item.article_url = item.url || `/article/${item.id}`;
+          item.score_breakdown = row;
+          item.match_score = staticMatchScore(
+            scores[localI],
+            scores,
+            rank,
+            localOrder.length,
+            !isFresh,
+          );
+          item.decision_label = staticDecisionLabel(row, !isFresh);
+          item.rank_label = isFresh
+            ? `Taste probe #${rank + 1}`
+            : `Predicted #${rank + 1} for you`;
+          item.ranking_reason = staticRankingReason(item, row, !isFresh);
+          return item;
+        }),
+      };
+    }
+
+    if (pathname === "/api/event") {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      const session = this.sessions.get(body.session_id);
+      if (!session) throw new Error("session not found");
+      const item = data.items[Number(body.item_id)];
+      updateClientModel(session.model, item.feature_vector.map(Number), Number(body.reward));
+      session.rewards.push(Number(body.reward));
+      session.itemIds.push(Number(body.item_id));
+      return { n_updates: session.rewards.length };
+    }
+
+    if (pathname.startsWith("/api/stats/")) {
+      const sid = decodeURIComponent(pathname.replace("/api/stats/", ""));
+      const session = this.sessions.get(sid);
+      if (!session) throw new Error("session not found");
+      const clicks = session.rewards.reduce((sum, reward) => sum + Number(reward), 0);
+      return {
+        algorithm: session.algorithm,
+        n_impressions: session.rewards.length,
+        n_clicks: clicks,
+        ctr: session.rewards.length ? clicks / session.rewards.length : 0,
+        rewards: session.rewards,
+        item_ids: session.itemIds,
+        beliefs: clientBeliefs(session.model),
+      };
+    }
+
+    if (pathname === "/api/regret") {
+      const res = await fetch("/data/generated/regret.json");
+      if (!res.ok) throw new Error("Static regret data not found.");
+      return res.json();
+    }
+
+    throw new Error(`Unsupported static endpoint: ${pathname}`);
+  },
 };
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
-  if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`${res.status} ${path}: ${detail}`);
+  if (state.staticMode && path.startsWith("/api/")) {
+    return staticBackend.request(path, opts);
   }
-  return res.json();
+  try {
+    const res = await fetch(path, opts);
+    if (!res.ok) {
+      const detail = await res.text();
+      if (path.startsWith("/api/")) {
+        state.staticMode = true;
+        return staticBackend.request(path, opts);
+      }
+      throw new Error(`${res.status} ${path}: ${detail}`);
+    }
+    return res.json();
+  } catch (err) {
+    if (path.startsWith("/api/")) {
+      state.staticMode = true;
+      return staticBackend.request(path, opts);
+    }
+    throw err;
+  }
 }
 
 function escapeHtml(s) {
@@ -185,6 +543,18 @@ async function loadRegret() {
   }
 }
 
+function createChart(canvasId, config) {
+  const canvas = document.getElementById(canvasId);
+  if (window.Chart && canvas) {
+    return new Chart(canvas.getContext("2d"), config);
+  }
+  return {
+    data: config.data,
+    update() {},
+    destroy() {},
+  };
+}
+
 function renderRegret(data) {
   const tickColor = "#8b949e";
   const gridColor = "rgba(255,255,255,0.05)";
@@ -199,8 +569,8 @@ function renderRegret(data) {
     tension: 0.15,
   }));
   if (state.regretChart) state.regretChart.destroy();
-  state.regretChart = new Chart(
-    document.getElementById("regret-chart").getContext("2d"),
+  state.regretChart = createChart(
+    "regret-chart",
     {
       type: "line",
       data: { labels, datasets },
@@ -234,8 +604,8 @@ function initCharts() {
   const tickColor = "#8b949e";
   const gridColor = "rgba(255,255,255,0.05)";
 
-  state.weightsChart = new Chart(
-    document.getElementById("weights-chart").getContext("2d"),
+  state.weightsChart = createChart(
+    "weights-chart",
     {
       type: "bar",
       data: {
@@ -276,8 +646,8 @@ function initCharts() {
     },
   );
 
-  state.rewardChart = new Chart(
-    document.getElementById("reward-chart").getContext("2d"),
+  state.rewardChart = createChart(
+    "reward-chart",
     {
       type: "line",
       data: {

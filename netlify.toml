@@ -1,0 +1,8 @@
+[build]
+  command = "echo \"Static Netlify deploy - no Hugo build step\""
+  publish = "."
+
+[[redirects]]
+  from = "/"
+  to = "/static/index.html"
+  status = 200

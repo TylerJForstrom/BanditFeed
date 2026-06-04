@@ -8,6 +8,7 @@ venv/
 *.sqlite
 *.sqlite3
 artifacts/
+banditfeed-static-check.png
 data/generated/events.sqlite3
 .DS_Store
 .vscode/

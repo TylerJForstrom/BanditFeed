@@ -62,6 +62,18 @@ python scripts\run_server.py              # starts http://localhost:8000
 
 Open `http://localhost:8000` and click items. The right-hand panel updates after every action.
 
+## Netlify Deploy
+
+This repo is configured for a static Netlify demo with `netlify.toml`.
+Netlify should publish the repo root and run the no-op build command from the
+config file, not Hugo. The static page loads the committed real article catalog
+from `data/generated/items.json` and falls back to an in-browser bandit session
+when the FastAPI `/api/...` routes are not available.
+
+In the Netlify UI, leave the build command and publish directory unset or let
+`netlify.toml` control them. If an old UI setting still says `hugo`, clear it
+and redeploy.
+
 The demo ships with a 240-article catalog fetched from real RSS/Atom feeds in
 `data/generated/items.json`. To refresh the article database or make it larger,
 edit `real_feeds` / `items.n_items` in `config.yaml`, then rerun:
