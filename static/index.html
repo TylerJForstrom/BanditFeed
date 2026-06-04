@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BanditFeed &mdash; Live Contextual Bandit Demo</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>BanditFeed</h1>
+    <div class="controls">
+      <label class="control">
+        Algorithm
+        <select id="algorithm-select"></select>
+      </label>
+      <button id="restart-btn">Restart session</button>
+      <span class="stats">
+        <span id="impressions">0</span> shown &middot;
+        <span id="clicks">0</span> clicks &middot;
+        <span id="ctr">0%</span> CTR
+      </span>
+    </div>
+  </header>
+
+  <main>
+    <section id="feed">
+      <h2>Feed</h2>
+      <p class="hint">Click items you like. The bandit on the right learns from your choices in real time.</p>
+      <div id="items"></div>
+    </section>
+
+    <aside id="viz">
+      <div class="tabs">
+        <button class="tab active" data-tab="beliefs">Bandit beliefs</button>
+        <button class="tab" data-tab="regret">Regret comparison</button>
+      </div>
+
+      <div id="beliefs-tab" class="tab-panel active">
+        <div class="panel">
+          <h3>Posterior weights per feature</h3>
+          <p class="hint">Mean of the bandit's belief about each feature's reward contribution. Error in the tooltip is one posterior std.</p>
+          <div class="chart-wrap"><canvas id="weights-chart"></canvas></div>
+        </div>
+
+        <div class="panel">
+          <h3>Cumulative clicks over impressions</h3>
+          <p class="hint">A steeper slope means the bandit is showing you items you actually click.</p>
+          <div class="chart-wrap"><canvas id="reward-chart"></canvas></div>
+        </div>
+
+        <div class="panel">
+          <h3>Why this pick?</h3>
+          <div id="why-pick" class="why-pick-empty">Click an item to see the bandit's score breakdown.</div>
+        </div>
+      </div>
+
+      <div id="regret-tab" class="tab-panel">
+        <div class="panel">
+          <h3>Average cumulative regret</h3>
+          <p class="hint">All five algorithms vs a synthetic user with a hidden preference vector, averaged across the simulated user population. Lower is better.</p>
+          <div class="chart-wrap chart-wrap-tall"><canvas id="regret-chart"></canvas></div>
+          <div id="regret-status" class="regret-status"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

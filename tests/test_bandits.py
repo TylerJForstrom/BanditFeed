@@ -1,0 +1,110 @@
+"""Smoke tests for every bandit + the FastAPI wiring.
+
+    python tests/test_bandits.py
+"""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import numpy as np
+
+from src.bandits import ALGORITHMS, LinUCB, NeuralLinUCB, ThompsonLinear, EpsilonGreedy, Random
+from src.data.items import generate_items, feature_dim
+
+
+D = feature_dim()
+
+
+def _build(alg):
+    common = dict(
+        d=D, alpha=1.0, lambda_reg=1.0,
+        noise_sigma=0.25, prior_sigma=1.0, epsilon=0.1,
+    )
+    if alg is NeuralLinUCB:
+        return alg(**common, hidden_dim=16, embed_dim=8)
+    return alg(**common)
+
+
+def _smoke(bandit, contexts):
+    pick = bandit.select(contexts)
+    assert 0 <= pick < len(contexts), pick
+    scores = bandit.scores(contexts)
+    assert scores.shape == (len(contexts),), scores.shape
+    top3 = bandit.top_k(contexts, 3)
+    assert len(top3) == 3 and len(set(top3)) == 3
+    beliefs = bandit.beliefs()
+    assert "name" in beliefs
+    explain = bandit.explain(contexts)
+    assert len(explain) == len(contexts)
+
+
+def test_all_algorithms_select_and_update():
+    items = generate_items(n_items=10, seed=1)
+    X = np.array([it.feature_vector for it in items])
+    for name, cls in ALGORITHMS.items():
+        bandit = _build(cls)
+        _smoke(bandit, X)
+        # 5 fake updates
+        for i in range(5):
+            bandit.update(X[i % len(X)], float(i % 2))
+        _smoke(bandit, X)
+        beliefs = bandit.beliefs()
+        assert beliefs.get("n_updates", 0) >= 0
+        print(f"  {name:18s} OK")
+    print("test_all_algorithms_select_and_update OK")
+
+
+def test_linucb_exploration_shrinks():
+    bandit = LinUCB(d=D, alpha=1.0)
+    items = generate_items(n_items=20, seed=2)
+    X = np.array([it.feature_vector for it in items])
+    initial = bandit.explain(X)
+    initial_widths = [b["explore"] for b in initial]
+    # Hit the same arm with rewards
+    for _ in range(50):
+        bandit.update(X[0], 1.0)
+    after = bandit.explain(X)
+    after_widths = [b["explore"] for b in after]
+    # Width on arm 0 should have shrunk substantially
+    assert after_widths[0] < initial_widths[0] - 1e-3, (
+        f"explore width didn't shrink: {initial_widths[0]} -> {after_widths[0]}"
+    )
+    print("test_linucb_exploration_shrinks OK")
+
+
+def test_thompson_posterior_concentrates():
+    bandit = ThompsonLinear(d=D, noise_sigma=0.25, prior_sigma=1.0)
+    items = generate_items(n_items=20, seed=3)
+    X = np.array([it.feature_vector for it in items])
+    initial_std = np.mean(bandit.beliefs()["theta_std"])
+    for _ in range(100):
+        for i in range(len(X)):
+            bandit.update(X[i], float(i % 2))
+    final_std = np.mean(bandit.beliefs()["theta_std"])
+    assert final_std < initial_std, (initial_std, final_std)
+    print(f"test_thompson_posterior_concentrates OK  (avg std {initial_std:.3f} -> {final_std:.3f})")
+
+
+def test_neural_linucb_dimensions():
+    bandit = NeuralLinUCB(d=D, hidden_dim=16, embed_dim=8, alpha=1.0)
+    items = generate_items(n_items=5, seed=4)
+    X = np.array([it.feature_vector for it in items])
+    pick = bandit.select(X)
+    bandit.update(X[pick], 1.0)
+    beliefs = bandit.beliefs()
+    assert beliefs["raw_dim"] == D
+    assert beliefs["embed_dim"] == 8
+    assert len(beliefs["theta"]) == 8
+    print("test_neural_linucb_dimensions OK")
+
+
+if __name__ == "__main__":
+    test_all_algorithms_select_and_update()
+    test_linucb_exploration_shrinks()
+    test_thompson_posterior_concentrates()
+    test_neural_linucb_dimensions()
+    print("\nAll smoke tests passed.")

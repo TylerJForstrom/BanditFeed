@@ -1,0 +1,35 @@
+features:
+  topics: [tech, science, business, sports, entertainment, politics, lifestyle, education]
+  extra_dims: 2          # length-bucket, recency-bucket
+  # feature_dim = len(topics) + extra_dims
+
+bandit:
+  alpha: 1.0             # UCB exploration weight (LinUCB / Neural-LinUCB)
+  lambda_reg: 1.0        # Ridge regularization for A = lambda*I + sum x x^T
+  noise_sigma: 0.25      # Assumed observation noise std (Thompson)
+  prior_sigma: 1.0       # Prior std on theta (Thompson)
+
+neural:
+  hidden_dim: 64
+  embed_dim: 16
+  pretrain_steps: 2000
+  pretrain_lr: 1.0e-3
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  batch_size: 5          # how many items the feed serves per request
+  db_path: data/generated/events.sqlite3
+  items_path: data/generated/items.json
+  default_algorithm: linucb
+
+simulation:
+  n_steps: 500
+  n_users: 50
+  seed: 0
+  regret_output: data/generated/regret.json
+
+items:
+  n_items: 80
+  seed: 0
+  output: data/generated/items.json

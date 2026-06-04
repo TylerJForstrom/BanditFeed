@@ -1,0 +1,388 @@
+/* BanditFeed frontend. Talks to the FastAPI backend, redraws Chart.js panels
+   after every action. */
+
+const ALG_LABELS = {
+  linucb: "LinUCB",
+  thompson: "Thompson Sampling",
+  neural_linucb: "Neural-LinUCB",
+  epsilon_greedy: "ε-greedy",
+  random: "Random",
+};
+
+const ALG_COLORS = {
+  linucb: "#58a6ff",
+  thompson: "#bc8cff",
+  neural_linucb: "#3fb950",
+  epsilon_greedy: "#ffa657",
+  random: "#f85149",
+};
+
+const state = {
+  sessionId: null,
+  algorithm: "linucb",
+  topics: [],
+  featureLabels: [],
+  weightsChart: null,
+  rewardChart: null,
+  regretChart: null,
+  regretLoaded: false,
+  lastPick: null,
+  batchSize: 5,
+};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`${res.status} ${path}: ${detail}`);
+  }
+  return res.json();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function formatScore(breakdown) {
+  if (!breakdown) return "—";
+  if ("exploit" in breakdown && "explore" in breakdown) {
+    return `${breakdown.exploit.toFixed(2)} + ${breakdown.explore.toFixed(2)}`;
+  }
+  if ("mean" in breakdown && "std" in breakdown) {
+    return `${breakdown.mean.toFixed(2)} ± ${breakdown.std.toFixed(2)}`;
+  }
+  if ("score" in breakdown) return breakdown.score.toFixed(2);
+  return "—";
+}
+
+async function init() {
+  const meta = await api("/api/items_meta");
+  state.topics = meta.topics;
+  state.featureLabels = state.topics.concat(["length", "recency"]);
+
+  const algs = await api("/api/algorithms");
+  const select = document.getElementById("algorithm-select");
+  algs.algorithms.forEach((a) => {
+    const opt = document.createElement("option");
+    opt.value = a;
+    opt.textContent = ALG_LABELS[a] || a;
+    if (a === algs.default) opt.selected = true;
+    select.appendChild(opt);
+  });
+  state.algorithm = select.value;
+  select.addEventListener("change", () => {
+    state.algorithm = select.value;
+    startSession();
+  });
+  document.getElementById("restart-btn").addEventListener("click", startSession);
+
+  initTabs();
+  initCharts();
+  await startSession();
+}
+
+function initTabs() {
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+  });
+}
+
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === name);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `${name}-tab`);
+  });
+  if (name === "regret" && !state.regretLoaded) {
+    loadRegret();
+  }
+}
+
+async function loadRegret() {
+  const status = document.getElementById("regret-status");
+  status.className = "regret-status";
+  status.textContent = "Loading…";
+  try {
+    const data = await api("/api/regret");
+    state.regretLoaded = true;
+    renderRegret(data);
+    status.textContent =
+      `${data.n_users} simulated users · ${data.n_steps} steps · ${data.candidate_k}-arm action sets`;
+  } catch (err) {
+    status.className = "regret-status error";
+    status.textContent =
+      "No regret data yet. Run `python scripts/simulate_regret.py` to populate this chart.";
+  }
+}
+
+function renderRegret(data) {
+  const tickColor = "#8b949e";
+  const gridColor = "rgba(255,255,255,0.05)";
+  const labels = Array.from({ length: data.n_steps }, (_, i) => i + 1);
+  const datasets = data.algorithms.map((alg) => ({
+    label: ALG_LABELS[alg] || alg,
+    data: data.cumulative_regret[alg],
+    borderColor: ALG_COLORS[alg] || "#888",
+    backgroundColor: "transparent",
+    borderWidth: 2,
+    pointRadius: 0,
+    tension: 0.15,
+  }));
+  if (state.regretChart) state.regretChart.destroy();
+  state.regretChart = new Chart(
+    document.getElementById("regret-chart").getContext("2d"),
+    {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: {
+            grid: { color: gridColor },
+            ticks: { color: tickColor, maxTicksLimit: 10 },
+            title: { display: true, text: "Step", color: tickColor },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: gridColor },
+            ticks: { color: tickColor },
+            title: { display: true, text: "Cumulative regret", color: tickColor },
+          },
+        },
+        plugins: {
+          legend: { labels: { color: "#c9d1d9", boxWidth: 14 } },
+        },
+      },
+    },
+  );
+}
+
+function initCharts() {
+  const tickColor = "#8b949e";
+  const gridColor = "rgba(255,255,255,0.05)";
+
+  state.weightsChart = new Chart(
+    document.getElementById("weights-chart").getContext("2d"),
+    {
+      type: "bar",
+      data: {
+        labels: state.featureLabels,
+        datasets: [
+          {
+            label: "Posterior mean",
+            data: state.featureLabels.map(() => 0),
+            backgroundColor: "rgba(88, 166, 255, 0.55)",
+            borderColor: "rgba(88, 166, 255, 1)",
+            borderWidth: 1,
+            stds: [],
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        scales: {
+          x: { grid: { color: gridColor }, ticks: { color: tickColor } },
+          y: { grid: { color: gridColor }, ticks: { color: tickColor } },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              afterLabel: (ctx) => {
+                const stds = ctx.dataset.stds || [];
+                const s = stds[ctx.dataIndex];
+                return s === undefined ? "" : `± ${Number(s).toFixed(3)}`;
+              },
+            },
+          },
+        },
+      },
+    },
+  );
+
+  state.rewardChart = new Chart(
+    document.getElementById("reward-chart").getContext("2d"),
+    {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: "Cumulative clicks",
+            data: [],
+            borderColor: "#3fb950",
+            backgroundColor: "rgba(63, 185, 80, 0.18)",
+            fill: true,
+            tension: 0.25,
+            pointRadius: 0,
+            borderWidth: 2,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        scales: {
+          x: {
+            grid: { color: gridColor },
+            ticks: { color: tickColor },
+            title: { display: true, text: "Impressions", color: tickColor },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: gridColor },
+            ticks: { color: tickColor, stepSize: 1 },
+          },
+        },
+        plugins: { legend: { display: false } },
+      },
+    },
+  );
+}
+
+async function startSession() {
+  const s = await api("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ algorithm: state.algorithm }),
+  });
+  state.sessionId = s.session_id;
+  state.lastPick = null;
+  document.getElementById("impressions").textContent = "0";
+  document.getElementById("clicks").textContent = "0";
+  document.getElementById("ctr").textContent = "0%";
+  document.getElementById("items").innerHTML = "";
+  document.getElementById("why-pick").className = "why-pick-empty";
+  document.getElementById("why-pick").textContent =
+    "Click an item to see the bandit's score breakdown.";
+  state.rewardChart.data.labels = [];
+  state.rewardChart.data.datasets[0].data = [];
+  state.rewardChart.update();
+  state.weightsChart.data.datasets[0].data = state.featureLabels.map(() => 0);
+  state.weightsChart.data.datasets[0].stds = [];
+  state.weightsChart.update();
+  await loadFeed();
+}
+
+async function loadFeed() {
+  const data = await api(`/api/feed/${state.sessionId}`);
+  const container = document.getElementById("items");
+  data.items.forEach((it) => container.appendChild(renderItem(it)));
+}
+
+function renderItem(item) {
+  const div = document.createElement("div");
+  div.className = "item";
+  div.dataset.itemId = item.id;
+  div.innerHTML = `
+    <div class="item-title">${escapeHtml(item.title)}</div>
+    <div class="item-meta">rank #${item.rank + 1} · score ${formatScore(item.score_breakdown)} · ${escapeHtml(item.source)}</div>
+    <div class="item-tags">
+      <span class="tag">${escapeHtml(item.dominant_topic)}</span>
+      <span class="tag">${escapeHtml(item.length_bucket)}</span>
+    </div>
+    <div class="item-snippet">${escapeHtml(item.snippet)}</div>
+    <div class="item-actions">
+      <button class="like" data-reward="1">\u{1F44D} Click</button>
+      <button class="skip" data-reward="0">Skip</button>
+    </div>
+  `;
+  div.querySelectorAll("button").forEach((b) => {
+    b.addEventListener("click", () =>
+      recordEvent(item, parseInt(b.dataset.reward, 10), div),
+    );
+  });
+  return div;
+}
+
+async function recordEvent(item, reward, el) {
+  state.lastPick = item;
+  el.classList.add(reward ? "flash-good" : "flash-bad");
+  setTimeout(() => el.remove(), 380);
+  await api("/api/event", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: state.sessionId,
+      item_id: item.id,
+      reward,
+    }),
+  });
+  await refreshStats();
+  const data = await api(`/api/feed/${state.sessionId}?k=1`);
+  data.items.forEach((it) =>
+    document.getElementById("items").appendChild(renderItem(it)),
+  );
+  renderWhyPick();
+}
+
+async function refreshStats() {
+  const s = await api(`/api/stats/${state.sessionId}`);
+  document.getElementById("impressions").textContent = String(s.n_impressions);
+  document.getElementById("clicks").textContent = String(s.n_clicks);
+  document.getElementById("ctr").textContent = `${(s.ctr * 100).toFixed(0)}%`;
+
+  const beliefs = s.beliefs || {};
+  const theta = beliefs.theta || [];
+  const stds = beliefs.theta_std || [];
+  const showN = Math.min(theta.length, state.featureLabels.length);
+  if (showN > 0) {
+    state.weightsChart.data.labels = state.featureLabels.slice(0, showN);
+    state.weightsChart.data.datasets[0].data = theta.slice(0, showN);
+    state.weightsChart.data.datasets[0].stds = stds.slice(0, showN);
+  } else {
+    // Neural-LinUCB exposes embedding-space weights, not topic-space.
+    state.weightsChart.data.labels = theta.map((_, i) => `z${i}`);
+    state.weightsChart.data.datasets[0].data = theta;
+    state.weightsChart.data.datasets[0].stds = stds;
+  }
+  state.weightsChart.update();
+
+  let cum = 0;
+  const cumData = (s.rewards || []).map((r) => (cum += r));
+  state.rewardChart.data.labels = cumData.map((_, i) => i + 1);
+  state.rewardChart.data.datasets[0].data = cumData;
+  state.rewardChart.update();
+}
+
+function renderWhyPick() {
+  const pick = state.lastPick;
+  if (!pick) return;
+  const b = pick.score_breakdown || {};
+  const target = document.getElementById("why-pick");
+  target.classList.remove("why-pick-empty");
+  const rows = [];
+  rows.push(row("Item", pick.title.length > 48 ? pick.title.slice(0, 48) + "…" : pick.title));
+  rows.push(row("Dominant topic", pick.dominant_topic));
+  if ("exploit" in b && "explore" in b) {
+    rows.push(row("Exploitation (x·θ)", b.exploit.toFixed(3)));
+    rows.push(row("Exploration (α√(x'A⁻¹x))", b.explore.toFixed(3)));
+    rows.push(row("Total UCB", b.score.toFixed(3)));
+  } else if ("mean" in b && "std" in b) {
+    rows.push(row("Posterior mean", b.mean.toFixed(3)));
+    rows.push(row("Posterior std", b.std.toFixed(3)));
+  } else if ("score" in b) {
+    rows.push(row("Score", b.score.toFixed(3)));
+  }
+  target.innerHTML = rows.join("");
+}
+
+function row(label, value) {
+  return `<div class="why-row"><span class="why-label">${escapeHtml(label)}</span><span class="why-value">${escapeHtml(value)}</span></div>`;
+}
+
+init().catch((err) => {
+  console.error(err);
+  document.body.innerHTML =
+    `<pre style="color:#f85149;padding:2rem;font-family:monospace">Init error: ${escapeHtml(err.message)}</pre>`;
+});
