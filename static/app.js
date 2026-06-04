@@ -56,16 +56,9 @@ function escapeHtml(s) {
   }[c]));
 }
 
-function escapeXml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;",
-  }[c]));
-}
-
 function articleImageSrc(item) {
   const palette = TOPIC_ART[item.dominant_topic] || TOPIC_ART.tech;
   const seed = Number(item.id || 0);
-  const topic = escapeXml(item.dominant_topic || "article");
   const x1 = 18 + ((seed * 7) % 48);
   const x2 = 160 + ((seed * 11) % 80);
   const y1 = 34 + ((seed * 5) % 38);
@@ -84,8 +77,6 @@ function articleImageSrc(item) {
       <circle cx="${x2}" cy="${y2}" r="74" fill="${palette[1]}" opacity="0.18" filter="url(#soft)"/>
       <path d="M-20 145 C 55 90, 108 190, 178 118 S 280 71, 348 111" fill="none" stroke="${palette[1]}" stroke-width="12" opacity="0.36"/>
       <path d="M0 32 H320 M0 64 H320 M0 96 H320 M0 128 H320" stroke="#ffffff" stroke-width="1" opacity="0.07"/>
-      <rect x="18" y="18" width="112" height="28" rx="14" fill="#020617" opacity="0.62"/>
-      <text x="34" y="37" fill="#f8fafc" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">${topic}</text>
     </svg>`;
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
@@ -100,6 +91,18 @@ function formatScore(breakdown) {
   }
   if ("score" in breakdown) return breakdown.score.toFixed(2);
   return "—";
+}
+
+function matchScore(item) {
+  const raw = Number(item.match_score ?? 50);
+  return Math.max(0, Math.min(99, Math.round(raw)));
+}
+
+function decisionClass(label) {
+  return String(label || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "recommended";
 }
 
 async function init() {
@@ -122,10 +125,29 @@ async function init() {
     startSession();
   });
   document.getElementById("restart-btn").addEventListener("click", startSession);
+  initWhyDialog();
 
   initTabs();
   initCharts();
   await startSession();
+}
+
+function initWhyDialog() {
+  const dialog = document.getElementById("why-dialog");
+  const button = document.getElementById("why-btn");
+  if (!dialog || !button) return;
+  button.addEventListener("click", () => {
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  });
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) {
+      dialog.close();
+    }
+  });
 }
 
 function initTabs() {
@@ -335,13 +357,31 @@ async function loadFeed(k = state.batchSize) {
 
 function renderItem(item) {
   const div = document.createElement("div");
+  const score = matchScore(item);
+  const decision = item.decision_label || "Recommended";
+  const rankLabel = item.rank_label || `Predicted #${item.rank + 1} for you`;
+  const reason = item.ranking_reason || `Ranked high for ${item.dominant_topic} signals.`;
+  const articleUrl = item.article_url || item.url || `/article/${item.id}`;
+  const fallbackImage = articleImageSrc(item);
+  const imageSrc = fallbackImage;
   div.className = "item";
   div.dataset.itemId = item.id;
   div.innerHTML = `
-    <img class="item-image" src="${articleImageSrc(item)}" alt="${escapeHtml(item.dominant_topic)} article artwork" loading="lazy">
+    <div class="item-visual">
+      <img class="item-image" src="${escapeHtml(imageSrc)}" alt="${escapeHtml(item.dominant_topic)} article artwork" loading="lazy" onerror="this.onerror=null;this.src='${escapeHtml(fallbackImage)}';">
+      <div class="rank-badge">${escapeHtml(rankLabel)}</div>
+    </div>
     <div class="item-body">
+      <div class="recommendation-row">
+        <span class="decision-pill decision-${decisionClass(decision)}">${escapeHtml(decision)}</span>
+        <span class="match-number">${score}% match</span>
+      </div>
+      <div class="match-meter" aria-label="${score}% match score">
+        <span style="width: ${score}%"></span>
+      </div>
       <div class="item-title">${escapeHtml(item.title)}</div>
-      <div class="item-meta">rank #${item.rank + 1} · score ${formatScore(item.score_breakdown)} · ${escapeHtml(item.source)}</div>
+      <p class="rank-reason">${escapeHtml(reason)}</p>
+      <div class="item-meta">model score ${formatScore(item.score_breakdown)} · ${escapeHtml(item.source)}</div>
       <div class="item-tags">
         <span class="tag">${escapeHtml(item.dominant_topic)}</span>
         <span class="tag">${escapeHtml(item.length_bucket)}</span>
@@ -350,6 +390,7 @@ function renderItem(item) {
       <div class="item-actions">
         <button class="like" data-reward="1">\u{1F44D} Click</button>
         <button class="skip" data-reward="0">Skip</button>
+        <a class="open-article" href="${escapeHtml(articleUrl)}" target="_blank" rel="noopener">Open article</a>
       </div>
     </div>
   `;

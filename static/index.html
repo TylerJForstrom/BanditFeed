@@ -16,6 +16,7 @@
         Algorithm
         <select id="algorithm-select"></select>
       </label>
+      <button id="why-btn" class="why-btn">Why?</button>
       <button id="restart-btn" title="Start a fresh session with new articles">Fresh articles</button>
       <span class="stats">
         <span id="impressions">0</span> shown &middot;
@@ -67,6 +68,37 @@
       </div>
     </aside>
   </main>
+
+  <dialog id="why-dialog" class="why-dialog">
+    <form method="dialog">
+      <button class="dialog-close" aria-label="Close">×</button>
+    </form>
+    <h2>Why This Demo Matters</h2>
+    <p>
+      BanditFeed is a small version of the ranking loop behind social feeds,
+      shopping pages, video apps, and search recommendations: score many
+      candidates, show a few, observe what the user clicks, then update the
+      next ranking.
+    </p>
+    <div class="why-grid">
+      <section>
+        <h3>What the model sees</h3>
+        <p>Each article becomes features like topic, length, and recency. Real systems use many more signals: text embeddings, follows, dwell time, shares, freshness, and safety rules.</p>
+      </section>
+      <section>
+        <h3>Why rankings change</h3>
+        <p>Every click or skip updates the bandit's belief about your taste. The match score is a normalized explanation of the current batch ranking, not a guaranteed probability.</p>
+      </section>
+      <section>
+        <h3>Explore vs recommend</h3>
+        <p>A recommender has to balance showing what it already thinks you like with testing uncertain items. That exploration is how platforms avoid getting stuck too early.</p>
+      </section>
+      <section>
+        <h3>Where this appears</h3>
+        <p>Similar feedback loops power For You feeds, product recommendations, news ranking, ad selection, and search result personalization.</p>
+      </section>
+    </div>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>

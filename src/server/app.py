@@ -1,5 +1,6 @@
 """FastAPI app."""
 
+import html
 import json
 import time
 from pathlib import Path
@@ -7,7 +8,7 @@ from typing import Optional
 
 import yaml
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -46,6 +47,79 @@ class EventRequest(BaseModel):
     session_id: str
     item_id: int
     reward: int
+
+
+def _article_page(item: dict) -> str:
+    raw_title = str(item.get("title", "Untitled article"))
+    raw_source = str(item.get("source", "BanditFeed"))
+    raw_topic = str(item.get("dominant_topic", "article"))
+    raw_length = str(item.get("length_bucket", "medium"))
+    raw_snippet = str(item.get("snippet", ""))
+    title = html.escape(raw_title)
+    source = html.escape(raw_source)
+    topic = html.escape(raw_topic)
+    length = html.escape(raw_length)
+    snippet = html.escape(raw_snippet)
+    body = [
+        raw_snippet,
+        (
+            f"This generated demo article represents the kind of {raw_topic} content "
+            "BanditFeed can rank while it learns from a reader's clicks."
+        ),
+        (
+            "The recommendation engine does not need the article text itself; it "
+            "uses compact article features such as topic, length, and recency to "
+            "estimate what the current reader is most likely to click next."
+        ),
+    ]
+    paragraphs = "\n".join(f"<p>{html.escape(text)}</p>" for text in body)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {{ color-scheme: dark; }}
+    body {{
+      margin: 0;
+      background: #0d1117;
+      color: #c9d1d9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.65;
+    }}
+    main {{
+      width: min(760px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 48px 0 64px;
+    }}
+    a {{ color: #58a6ff; text-decoration: none; }}
+    .meta {{
+      color: #8b949e;
+      font-size: 0.85rem;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }}
+    h1 {{ color: #f0f6fc; line-height: 1.12; margin: 14px 0 18px; }}
+    .lede {{
+      color: #a9b6c4;
+      border-left: 3px solid #58a6ff;
+      padding-left: 16px;
+      margin: 24px 0;
+    }}
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">Back to BanditFeed</a>
+    <div class="meta">{source} · {topic} · {length}</div>
+    <h1>{title}</h1>
+    <div class="lede">{snippet}</div>
+    {paragraphs}
+  </main>
+</body>
+</html>"""
 
 
 def create_app() -> FastAPI:
@@ -124,6 +198,13 @@ def create_app() -> FastAPI:
             )
         with open(path) as f:
             return json.load(f)
+
+    @app.get("/article/{item_id}", response_class=HTMLResponse)
+    def article(item_id: int):
+        items = items_data["items"]
+        if item_id < 0 or item_id >= len(items):
+            raise HTTPException(status_code=404, detail="article not found")
+        return HTMLResponse(_article_page(items[item_id]))
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

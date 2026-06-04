@@ -12,9 +12,15 @@ ingestion pipeline (HN / arXiv / RSS) by writing items in the same JSON shape.
 """
 
 import json
+import re
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
-from typing import List
+from typing import List, Optional
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -146,6 +152,8 @@ class Item:
     title: str
     snippet: str
     source: str
+    url: str
+    image_url: str
     dominant_topic: str
     topic_vector: List[float]
     length_bucket: str
@@ -183,6 +191,185 @@ def _snippet(topic: str, title: str) -> str:
     )
 
 
+def _strip_html(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value or "")
+    text = unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _first_text(node: ET.Element, names: List[str]) -> str:
+    wanted = {name.lower() for name in names}
+    for child in node.iter():
+        if _local_name(child.tag) in wanted and child.text:
+            return _strip_html(child.text)
+    return ""
+
+
+def _first_attr(node: ET.Element, names: List[str], attr: str) -> str:
+    wanted = {name.lower() for name in names}
+    for child in node.iter():
+        if _local_name(child.tag) in wanted and attr in child.attrib:
+            return child.attrib[attr].strip()
+    return ""
+
+
+def _first_link(node: ET.Element) -> str:
+    for child in node:
+        if _local_name(child.tag) != "link":
+            continue
+        href = child.attrib.get("href")
+        if href:
+            rel = child.attrib.get("rel", "alternate").lower()
+            if rel in {"alternate", ""}:
+                return href.strip()
+        if child.text:
+            return child.text.strip()
+    return _first_text(node, ["link"])
+
+
+def _source_from_url(url: str, fallback: str) -> str:
+    host = urlparse(url).netloc.replace("www.", "")
+    if not host:
+        return fallback
+    name = host.split(".")[0].replace("-", " ")
+    return name.title()
+
+
+def _length_bucket(title: str, snippet: str) -> str:
+    n_words = len((title + " " + snippet).split())
+    if n_words < 28:
+        return "short"
+    if n_words < 58:
+        return "medium"
+    return "long"
+
+
+def _recency_idx(published: str, fallback: float) -> float:
+    if not published:
+        return fallback
+    candidates = [
+        "%a, %d %b %Y %H:%M:%S %z",
+        "%a, %d %b %Y %H:%M:%S %Z",
+        "%Y-%m-%dT%H:%M:%S%z",
+        "%Y-%m-%dT%H:%M:%SZ",
+        "%Y-%m-%d",
+    ]
+    cleaned = published.strip().replace("GMT", "+0000")
+    for fmt in candidates:
+        try:
+            dt = datetime.strptime(cleaned, fmt)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_days = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 86400)
+            return float(max(0.2, min(1.0, 1.0 - age_days / 45.0)))
+        except ValueError:
+            continue
+    return fallback
+
+
+def _looks_like_promo(title: str) -> bool:
+    banned = [
+        "coupon",
+        "coupons",
+        "promo code",
+        "deal:",
+        "deals:",
+        "% off",
+        "discount",
+    ]
+    lowered = title.casefold()
+    return any(term in lowered for term in banned)
+
+
+def fetch_feed_items(feed: dict, timeout: int = 20) -> List[dict]:
+    req = Request(
+        feed["url"],
+        headers={"User-Agent": "BanditFeed demo article fetcher/1.0"},
+    )
+    with urlopen(req, timeout=timeout) as response:
+        raw = response.read()
+    root = ET.fromstring(raw)
+    nodes = [node for node in root.iter() if _local_name(node.tag) in {"item", "entry"}]
+    items = []
+    for node in nodes:
+        title = _first_text(node, ["title"])
+        url = _first_link(node)
+        if not title or not url:
+            continue
+        if _looks_like_promo(title):
+            continue
+        snippet = _first_text(node, ["description", "summary", "content", "encoded"])
+        snippet = snippet or f"Real article from {feed.get('source', 'RSS')}."
+        image_url = (
+            _first_attr(node, ["content", "thumbnail"], "url")
+            or _first_attr(node, ["enclosure"], "url")
+        )
+        published = _first_text(node, ["pubDate", "published", "updated"])
+        items.append({
+            "title": title,
+            "snippet": snippet,
+            "source": feed.get("source") or _source_from_url(url, "RSS"),
+            "url": url,
+            "image_url": image_url,
+            "dominant_topic": feed["topic"],
+            "published": published,
+        })
+    return items
+
+
+def generate_real_items(feeds: List[dict], n_items: Optional[int] = None,
+                        seed: int = 0) -> List[Item]:
+    rng = np.random.default_rng(int(seed))
+    rows: List[dict] = []
+    seen_urls = set()
+    seen_titles = set()
+    for feed in feeds:
+        try:
+            fetched = fetch_feed_items(feed)
+        except Exception as exc:
+            print(f"Skipping {feed.get('source', feed.get('url'))}: {exc}")
+            continue
+        for row in fetched:
+            key_url = row["url"].split("?", 1)[0]
+            key_title = row["title"].casefold()
+            if key_url in seen_urls or key_title in seen_titles:
+                continue
+            seen_urls.add(key_url)
+            seen_titles.add(key_title)
+            rows.append(row)
+    rng.shuffle(rows)
+    if n_items is not None:
+        rows = rows[:int(n_items)]
+
+    items: List[Item] = []
+    for i, row in enumerate(rows):
+        topic = row["dominant_topic"]
+        length_bucket = _length_bucket(row["title"], row["snippet"])
+        length_idx = LENGTH_IDX[length_bucket]
+        recency_idx = _recency_idx(row.get("published", ""), float(rng.uniform(0.35, 0.95)))
+        topic_vec = _topic_vector(topic, rng)
+        feature_vec = topic_vec + [length_idx, recency_idx]
+        items.append(Item(
+            id=i,
+            title=row["title"],
+            snippet=row["snippet"],
+            source=row["source"],
+            url=row["url"],
+            image_url=row.get("image_url", ""),
+            dominant_topic=topic,
+            topic_vector=topic_vec,
+            length_bucket=length_bucket,
+            length_idx=length_idx,
+            recency_idx=recency_idx,
+            feature_vector=feature_vec,
+        ))
+    return items
+
+
 def generate_items(n_items: int = 80, seed: int = 0) -> List[Item]:
     rng = np.random.default_rng(int(seed))
     items: List[Item] = []
@@ -209,6 +396,8 @@ def generate_items(n_items: int = 80, seed: int = 0) -> List[Item]:
             title=title,
             snippet=_snippet(topic, title),
             source=SOURCES[int(rng.integers(0, len(SOURCES)))],
+            url="",
+            image_url="",
             dominant_topic=topic,
             topic_vector=topic_vec,
             length_bucket=length_bucket,

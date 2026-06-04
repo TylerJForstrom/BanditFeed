@@ -41,6 +41,7 @@ static/
 scripts/
   run_server.py        # uvicorn entry
   generate_seed_items.py
+  fetch_real_articles.py
   simulate_regret.py   # Offline: all algorithms vs synthetic user, dump JSON
 
 config.yaml            # Feature dimension, exploration alpha, neural hidden size, etc.
@@ -54,33 +55,33 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-python scripts\generate_seed_items.py     # writes data/generated/items.json
+python scripts\fetch_real_articles.py     # writes real RSS articles to data/generated/items.json
 python scripts\simulate_regret.py         # writes data/generated/regret.json
 python scripts\run_server.py              # starts http://localhost:8000
 ```
 
 Open `http://localhost:8000` and click items. The right-hand panel updates after every action.
 
-The demo ships with a generated 240-article catalog in
-`data/generated/items.json`. To make the local database larger, increase
-`items.n_items` in `config.yaml`, then rerun:
+The demo ships with a 240-article catalog fetched from real RSS/Atom feeds in
+`data/generated/items.json`. To refresh the article database or make it larger,
+edit `real_feeds` / `items.n_items` in `config.yaml`, then rerun:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\generate_seed_items.py
+.\.venv\Scripts\python.exe scripts\fetch_real_articles.py
 ```
 
 ## What's wired up vs what's a stub
 
 Wired:
 - Four bandit algorithms (LinUCB, Thompson, Neural-LinUCB, ε-greedy) + random baseline, all implementing the same interface
-- 240-item synthetic article catalog with 8 topic dimensions + length feature
+- 240-item real article catalog with source URLs, inferred topic vectors, length, and recency features
 - Per-session bandit instances behind a FastAPI server
 - SQLite event log so you can replay sessions
 - Offline regret simulator against a synthetic user with a hidden preference vector
 - Frontend with feed, posterior visualization, cumulative regret chart, and "why this pick" panel
 
 Stubs / TODO:
-- Real item ingestion (HN/arXiv/RSS) — `src/data/items.py` is procedural
+- Full article-body ingestion; the current real-article path stores RSS metadata and links out to source pages
 - User auth / persistent sessions across visits
 - Off-policy evaluation (IPS / Doubly Robust) on logged data
 - Neural-LinUCB *online* feature retraining (current implementation uses a frozen extractor)

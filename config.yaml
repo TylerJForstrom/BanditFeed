@@ -33,3 +33,50 @@ items:
   n_items: 240
   seed: 0
   output: data/generated/items.json
+
+real_feeds:
+  - topic: tech
+    source: The Verge
+    url: https://www.theverge.com/rss/index.xml
+  - topic: tech
+    source: Wired
+    url: https://www.wired.com/feed/rss
+  - topic: science
+    source: NASA
+    url: https://www.nasa.gov/news-release/feed/
+  - topic: science
+    source: Quanta Magazine
+    url: https://www.quantamagazine.org/feed/
+  - topic: business
+    source: CNBC
+    url: https://www.cnbc.com/id/100003114/device/rss/rss.html
+  - topic: sports
+    source: ESPN
+    url: https://www.espn.com/espn/rss/news
+  - topic: sports
+    source: BBC Sport
+    url: https://feeds.bbci.co.uk/sport/rss.xml
+  - topic: entertainment
+    source: NPR Arts
+    url: https://feeds.npr.org/1008/rss.xml
+  - topic: entertainment
+    source: Rolling Stone
+    url: https://www.rollingstone.com/feed/
+  - topic: politics
+    source: NPR Politics
+    url: https://feeds.npr.org/1014/rss.xml
+  - topic: politics
+    source: BBC Politics
+    url: https://feeds.bbci.co.uk/news/politics/rss.xml
+  - topic: lifestyle
+    source: NPR Health
+    url: https://feeds.npr.org/1128/rss.xml
+  - topic: lifestyle
+    source: Lifehacker
+    url: https://lifehacker.com/rss
+  - topic: education
+    source: EdSurge
+    url: https://www.edsurge.com/articles_rss
+  - topic: education
+    source: Inside Higher Ed
+    url: https://www.insidehighered.com/rss.xml

@@ -122,10 +122,38 @@ def test_new_sessions_start_with_fresh_article_sets():
     print("test_new_sessions_start_with_fresh_article_sets OK")
 
 
+def test_feed_items_include_demo_ranking_metadata():
+    items = [asdict(it) for it in generate_items(n_items=12, seed=9)]
+    manager = SessionManager(items, D, {
+        "server": {"batch_size": 6},
+        "neural": {"pretrain_steps": 1, "hidden_dim": 16, "embed_dim": 8},
+    })
+    session = manager.create_session("linucb")
+    feed = manager.get_feed(session["session_id"], k=6)
+    first = feed[0]
+    assert first["rank_label"].startswith("Taste probe #")
+    assert 0 <= first["match_score"] <= 99
+    assert first["decision_label"] == "Taste probe"
+    assert first["ranking_reason"]
+    assert first["article_url"] == f"/article/{first['id']}"
+
+    manager.record_event(session["session_id"], first["id"], 1)
+    next_item = manager.get_feed(session["session_id"], k=1)[0]
+    assert next_item["rank_label"] == "Predicted #1 for you"
+    assert next_item["decision_label"] in {
+        "Recommended",
+        "Exploring",
+        "Random baseline",
+    }
+    assert next_item["ranking_reason"]
+    print("test_feed_items_include_demo_ranking_metadata OK")
+
+
 if __name__ == "__main__":
     test_all_algorithms_select_and_update()
     test_linucb_exploration_shrinks()
     test_thompson_posterior_concentrates()
     test_neural_linucb_dimensions()
     test_new_sessions_start_with_fresh_article_sets()
+    test_feed_items_include_demo_ranking_metadata()
     print("\nAll smoke tests passed.")

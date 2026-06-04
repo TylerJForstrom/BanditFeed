@@ -92,6 +92,60 @@ class SessionManager:
         self._fresh_start_cursor += max(1, min(step, n_items))
         return self._fresh_start_order[offset:] + self._fresh_start_order[:offset]
 
+    def _score_values(self, breakdown: List[dict]) -> np.ndarray:
+        return np.array(
+            [float(row.get("score", row.get("mean", 0.0))) for row in breakdown],
+            dtype=np.float64,
+        )
+
+    def _match_score(self, score: float, all_scores: np.ndarray, rank: int, k: int,
+                     has_feedback: bool) -> int:
+        if not has_feedback:
+            return int(round(58 + 10 * (1 - rank / max(1, k - 1))))
+        low = float(np.min(all_scores))
+        high = float(np.max(all_scores))
+        if high <= low + 1e-9:
+            scaled = 1 - rank / max(1, k - 1)
+        else:
+            scaled = (float(score) - low) / (high - low)
+        return int(round(55 + 44 * float(np.clip(scaled, 0.0, 1.0))))
+
+    def _decision_label(self, row: dict, has_feedback: bool) -> str:
+        if not has_feedback:
+            return "Taste probe"
+        if "exploit" in row and "explore" in row:
+            return (
+                "Exploring"
+                if float(row["explore"]) > abs(float(row["exploit"])) * 1.25
+                else "Recommended"
+            )
+        if "mean" in row and "std" in row:
+            return (
+                "Exploring"
+                if float(row["std"]) > max(0.12, abs(float(row["mean"])) * 1.25)
+                else "Recommended"
+            )
+        if row.get("note") == "random":
+            return "Random baseline"
+        return "Recommended"
+
+    def _ranking_reason(self, item: dict, row: dict, has_feedback: bool) -> str:
+        topic = item.get("dominant_topic", "this topic")
+        length = item.get("length_bucket", "this length")
+        if not has_feedback:
+            return f"Learning whether you like {topic} and {length} articles."
+        if "exploit" in row and "explore" in row:
+            if self._decision_label(row, has_feedback) == "Exploring":
+                return f"Testing uncertain ground around {topic} articles."
+            return f"Ranked high from learned {topic} and {length} signals."
+        if "mean" in row and "std" in row:
+            if self._decision_label(row, has_feedback) == "Exploring":
+                return f"Sampling {topic} because uncertainty is still useful."
+            return f"Posterior mean favors this {topic} article."
+        if row.get("note") == "random":
+            return "Shown by the random baseline for comparison."
+        return f"Ranked high by the current {topic} score."
+
     def create_session(self, algorithm: str) -> dict:
         bandit = self._build_bandit(algorithm)
         sid = uuid.uuid4().hex
@@ -123,20 +177,37 @@ class SessionManager:
         if not candidate_idx:
             return []
         contexts = self.feature_matrix[candidate_idx]
-        if not s["rewards"] and not displayed:
+        is_fresh_start = not s["rewards"] and not displayed
+        if is_fresh_start:
             fresh_order = [i for i in s["fresh_start_order"] if i in candidate_idx]
             top_items = fresh_order[:int(k)]
             topk_local = [candidate_idx.index(i) for i in top_items]
         else:
             topk_local = s["bandit"].top_k(contexts, k=int(k))
         breakdown = s["bandit"].explain(contexts)
+        scores = self._score_values(breakdown)
         out = []
         for rank, local_i in enumerate(topk_local):
             item_idx = candidate_idx[local_i]
             displayed.add(int(item_idx))
             item = dict(self.items[item_idx])
             item["rank"] = int(rank)
+            item["article_url"] = item.get("url") or f"/article/{item['id']}"
             item["score_breakdown"] = breakdown[local_i]
+            item["match_score"] = self._match_score(
+                scores[local_i], scores, rank, len(topk_local), not is_fresh_start,
+            )
+            item["decision_label"] = self._decision_label(
+                breakdown[local_i], not is_fresh_start,
+            )
+            item["rank_label"] = (
+                f"Taste probe #{rank + 1}"
+                if is_fresh_start
+                else f"Predicted #{rank + 1} for you"
+            )
+            item["ranking_reason"] = self._ranking_reason(
+                item, breakdown[local_i], not is_fresh_start,
+            )
             out.append(item)
         return out
 

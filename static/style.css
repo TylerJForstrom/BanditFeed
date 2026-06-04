@@ -77,6 +77,10 @@ select:hover {
   border-color: var(--accent);
 }
 
+.why-btn {
+  min-width: 3.2rem;
+}
+
 .stats {
   color: var(--text-dim);
   font-size: 0.85rem;
@@ -144,6 +148,10 @@ h3 {
 }
 .item:hover { border-color: #444c56; }
 
+.item-visual {
+  position: relative;
+}
+
 .item-image {
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -153,6 +161,21 @@ h3 {
   background: var(--bg);
 }
 
+.rank-badge {
+  position: absolute;
+  left: 0.8rem;
+  top: 0.8rem;
+  max-width: calc(100% - 1.6rem);
+  background: rgba(2, 6, 23, 0.82);
+  border: 1px solid rgba(88, 166, 255, 0.42);
+  border-radius: 4px;
+  color: #f0f6fc;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  padding: 0.28rem 0.48rem;
+}
+
 .item-body {
   display: flex;
   flex: 1;
@@ -160,11 +183,71 @@ h3 {
   padding: 0.8rem 0.9rem 0.9rem;
 }
 
+.recommendation-row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.decision-pill {
+  border: 1px solid rgba(88, 166, 255, 0.32);
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.42rem;
+  text-transform: uppercase;
+}
+
+.decision-exploring,
+.decision-taste-probe {
+  border-color: rgba(255, 166, 87, 0.42);
+  color: var(--warn, #ffa657);
+}
+
+.decision-random-baseline {
+  border-color: rgba(139, 148, 158, 0.45);
+  color: var(--text-dim);
+}
+
+.match-number {
+  color: #f0f6fc;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.match-meter {
+  background: rgba(139, 148, 158, 0.18);
+  border-radius: 999px;
+  height: 0.35rem;
+  margin-bottom: 0.65rem;
+  overflow: hidden;
+}
+
+.match-meter span {
+  background: linear-gradient(90deg, var(--accent), var(--pos));
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+}
+
 .item-title {
   font-weight: 700;
   line-height: 1.3;
   margin-bottom: 0.35rem;
 }
+
+.rank-reason {
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  margin: 0 0 0.45rem;
+}
+
 .item-meta {
   font-size: 0.75rem;
   color: var(--text-dim);
@@ -199,10 +282,12 @@ h3 {
 
 .item-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: auto;
 }
-.item-actions button {
+.item-actions button,
+.item-actions a {
   flex: 1;
   background: var(--bg);
   color: var(--text);
@@ -212,10 +297,19 @@ h3 {
   cursor: pointer;
   font-size: 0.85rem;
   font-family: inherit;
+  text-align: center;
+  text-decoration: none;
 }
 .item-actions button:disabled {
   cursor: wait;
   opacity: 0.55;
+}
+.item-actions .open-article {
+  flex-basis: 100%;
+}
+.item-actions .open-article:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .item-actions .like:hover {
   background: rgba(63, 185, 80, 0.15);
@@ -270,6 +364,68 @@ h3 {
 }
 .regret-status.error { color: var(--neg); }
 
+.why-dialog {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  max-width: min(760px, calc(100vw - 32px));
+  padding: 1.25rem;
+}
+
+.why-dialog::backdrop {
+  background: rgba(1, 4, 9, 0.72);
+}
+
+.why-dialog h2 {
+  color: var(--accent);
+  font-size: 0.85rem;
+  margin-bottom: 0.8rem;
+}
+
+.why-dialog p {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.dialog-close {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  float: right;
+  font-size: 1rem;
+  height: 2rem;
+  line-height: 1;
+  width: 2rem;
+}
+
+.dialog-close:hover {
+  border-color: var(--accent);
+}
+
+.why-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 1rem;
+}
+
+.why-grid section {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.85rem;
+}
+
+.why-grid h3 {
+  color: var(--text);
+  font-size: 0.88rem;
+  margin-bottom: 0.35rem;
+}
+
 .chart-wrap {
   height: 220px;
   position: relative;
@@ -317,4 +473,5 @@ h3 {
 @media (max-width: 640px) {
   header, .controls { align-items: flex-start; flex-direction: column; }
   #items { grid-template-columns: 1fr; }
+  .why-grid { grid-template-columns: 1fr; }
 }
