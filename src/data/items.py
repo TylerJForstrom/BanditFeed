@@ -30,6 +30,15 @@ SOURCES = [
     "Wired", "The Economist", "Quanta", "MIT Tech Review",
 ]
 
+VARIANT_PREFIXES = [
+    "Briefing",
+    "Deep dive",
+    "Field report",
+    "Case study",
+    "Trend watch",
+    "Playbook",
+]
+
 # 10 titles per topic, kept generic so they look like real headlines
 TITLE_POOL = {
     "tech": [
@@ -158,9 +167,18 @@ def _topic_vector(dominant: str, rng: np.random.Generator) -> List[float]:
     return (base / base.sum()).tolist()
 
 
+def _base_title(title: str) -> str:
+    for prefix in VARIANT_PREFIXES:
+        marker = f"{prefix}: "
+        if title.startswith(marker):
+            return title[len(marker):]
+    return title
+
+
 def _snippet(topic: str, title: str) -> str:
+    subject = _base_title(title).split(":")[0].strip().rstrip(".")
     return (
-        f"{title.split(':')[0].strip().rstrip('.')}. "
+        f"{subject}. "
         f"A piece on {topic} with practical takeaways and a clear point of view."
     )
 
@@ -171,11 +189,16 @@ def generate_items(n_items: int = 80, seed: int = 0) -> List[Item]:
     # Round-robin across topics so the catalog is balanced
     flat_titles = [(t, title) for t in TOPICS for title in TITLE_POOL[t]]
     rng.shuffle(flat_titles)
-    if n_items > len(flat_titles):
+    base_count = len(flat_titles)
+    if n_items > base_count:
         # Cycle through if requested more than available
-        flat_titles = flat_titles * (n_items // len(flat_titles) + 1)
+        flat_titles = flat_titles * (n_items // base_count + 1)
     for i in range(int(n_items)):
         topic, title = flat_titles[i]
+        cycle = i // base_count
+        if cycle:
+            prefix = VARIANT_PREFIXES[(cycle - 1) % len(VARIANT_PREFIXES)]
+            title = f"{prefix}: {title}"
         length_bucket = LENGTH_BUCKETS[int(rng.integers(0, len(LENGTH_BUCKETS)))]
         length_idx = LENGTH_IDX[length_bucket]
         recency_idx = float(rng.uniform(0.2, 1.0))

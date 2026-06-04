@@ -18,7 +18,7 @@ neural:
 server:
   host: 0.0.0.0
   port: 8000
-  batch_size: 5          # how many items the feed serves per request
+  batch_size: 6          # how many items the feed serves per request
   db_path: data/generated/events.sqlite3
   items_path: data/generated/items.json
   default_algorithm: linucb
@@ -30,6 +30,6 @@ simulation:
   regret_output: data/generated/regret.json
 
 items:
-  n_items: 80
+  n_items: 240
   seed: 0
   output: data/generated/items.json

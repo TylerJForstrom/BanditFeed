@@ -27,6 +27,9 @@ class SessionManager:
         self.config = config or {}
         self.sessions: Dict[str, dict] = {}
         self.lock = Lock()
+        self._fresh_start_rng = np.random.default_rng(int(time.time() * 1000) % (2**32))
+        self._fresh_start_order = self._fresh_start_rng.permutation(len(self.items)).tolist()
+        self._fresh_start_cursor = 0
         self._pretrained_state = self._pretrain_neural_extractor()
 
     def _pretrain_neural_extractor(self) -> dict:
@@ -76,6 +79,19 @@ class SessionManager:
             )
         return cls(**common)
 
+    def _next_fresh_start_order(self) -> List[int]:
+        """Rotate each new session onto a different initial article slice."""
+        n_items = len(self.items)
+        if n_items == 0:
+            return []
+        if self._fresh_start_cursor >= n_items:
+            self._fresh_start_order = self._fresh_start_rng.permutation(n_items).tolist()
+            self._fresh_start_cursor = 0
+        offset = self._fresh_start_cursor
+        step = int(self.config.get("server", {}).get("batch_size", 5))
+        self._fresh_start_cursor += max(1, min(step, n_items))
+        return self._fresh_start_order[offset:] + self._fresh_start_order[:offset]
+
     def create_session(self, algorithm: str) -> dict:
         bandit = self._build_bandit(algorithm)
         sid = uuid.uuid4().hex
@@ -85,6 +101,7 @@ class SessionManager:
                 "algorithm": algorithm,
                 "bandit": bandit,
                 "displayed": set(),
+                "fresh_start_order": self._next_fresh_start_order(),
                 "seen": set(),
                 "rewards": [],
                 "item_ids": [],
@@ -106,7 +123,12 @@ class SessionManager:
         if not candidate_idx:
             return []
         contexts = self.feature_matrix[candidate_idx]
-        topk_local = s["bandit"].top_k(contexts, k=int(k))
+        if not s["rewards"] and not displayed:
+            fresh_order = [i for i in s["fresh_start_order"] if i in candidate_idx]
+            top_items = fresh_order[:int(k)]
+            topk_local = [candidate_idx.index(i) for i in top_items]
+        else:
+            topk_local = s["bandit"].top_k(contexts, k=int(k))
         breakdown = s["bandit"].explain(contexts)
         out = []
         for rank, local_i in enumerate(topk_local):

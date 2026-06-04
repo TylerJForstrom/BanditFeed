@@ -34,7 +34,7 @@ src/
     metrics.py         # Cumulative regret, CTR, etc.
 
 static/
-  index.html           # Two-column UI: feed on the left, viz on the right
+  index.html           # Card feed on the left, viz on the right
   app.js               # Polls /api/stats, redraws Chart.js panels
   style.css
 
@@ -61,11 +61,19 @@ python scripts\run_server.py              # starts http://localhost:8000
 
 Open `http://localhost:8000` and click items. The right-hand panel updates after every action.
 
+The demo ships with a generated 240-article catalog in
+`data/generated/items.json`. To make the local database larger, increase
+`items.n_items` in `config.yaml`, then rerun:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\generate_seed_items.py
+```
+
 ## What's wired up vs what's a stub
 
 Wired:
 - Four bandit algorithms (LinUCB, Thompson, Neural-LinUCB, ε-greedy) + random baseline, all implementing the same interface
-- Synthetic item catalog with 8 topic dimensions + length feature
+- 240-item synthetic article catalog with 8 topic dimensions + length feature
 - Per-session bandit instances behind a FastAPI server
 - SQLite event log so you can replay sessions
 - Offline regret simulator against a synthetic user with a hidden preference vector

@@ -4,6 +4,7 @@
 """
 
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,6 +15,7 @@ import numpy as np
 
 from src.bandits import ALGORITHMS, LinUCB, NeuralLinUCB, ThompsonLinear, EpsilonGreedy, Random
 from src.data.items import generate_items, feature_dim
+from src.server.session import SessionManager
 
 
 D = feature_dim()
@@ -102,9 +104,28 @@ def test_neural_linucb_dimensions():
     print("test_neural_linucb_dimensions OK")
 
 
+def test_new_sessions_start_with_fresh_article_sets():
+    items = [asdict(it) for it in generate_items(n_items=24, seed=8)]
+    manager = SessionManager(items, D, {
+        "server": {"batch_size": 6},
+        "neural": {"pretrain_steps": 1, "hidden_dim": 16, "embed_dim": 8},
+    })
+    first_session = manager.create_session("linucb")
+    second_session = manager.create_session("linucb")
+    first_feed = manager.get_feed(first_session["session_id"], k=6)
+    second_feed = manager.get_feed(second_session["session_id"], k=6)
+    first_ids = {it["id"] for it in first_feed}
+    second_ids = {it["id"] for it in second_feed}
+    assert len(first_ids) == 6
+    assert len(second_ids) == 6
+    assert first_ids.isdisjoint(second_ids), (first_ids, second_ids)
+    print("test_new_sessions_start_with_fresh_article_sets OK")
+
+
 if __name__ == "__main__":
     test_all_algorithms_select_and_update()
     test_linucb_exploration_shrinks()
     test_thompson_posterior_concentrates()
     test_neural_linucb_dimensions()
+    test_new_sessions_start_with_fresh_article_sets()
     print("\nAll smoke tests passed.")

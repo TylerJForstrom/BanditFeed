@@ -17,6 +17,17 @@ const ALG_COLORS = {
   random: "#f85149",
 };
 
+const TOPIC_ART = {
+  tech: ["#172554", "#38bdf8", "#0f172a"],
+  science: ["#064e3b", "#34d399", "#052e2b"],
+  business: ["#312e81", "#a78bfa", "#111827"],
+  sports: ["#14532d", "#facc15", "#0f172a"],
+  entertainment: ["#4c0519", "#fb7185", "#1f1117"],
+  politics: ["#1e3a8a", "#f97316", "#111827"],
+  lifestyle: ["#164e63", "#2dd4bf", "#082f49"],
+  education: ["#581c87", "#c084fc", "#14081f"],
+};
+
 const state = {
   sessionId: null,
   algorithm: "linucb",
@@ -27,7 +38,7 @@ const state = {
   regretChart: null,
   regretLoaded: false,
   lastPick: null,
-  batchSize: 5,
+  batchSize: 6,
 };
 
 async function api(path, opts = {}) {
@@ -43,6 +54,40 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
+}
+
+function escapeXml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;",
+  }[c]));
+}
+
+function articleImageSrc(item) {
+  const palette = TOPIC_ART[item.dominant_topic] || TOPIC_ART.tech;
+  const seed = Number(item.id || 0);
+  const topic = escapeXml(item.dominant_topic || "article");
+  const x1 = 18 + ((seed * 7) % 48);
+  const x2 = 160 + ((seed * 11) % 80);
+  const y1 = 34 + ((seed * 5) % 38);
+  const y2 = 116 + ((seed * 13) % 42);
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="${palette[0]}"/>
+          <stop offset="1" stop-color="${palette[2]}"/>
+        </linearGradient>
+        <filter id="soft"><feGaussianBlur stdDeviation="18"/></filter>
+      </defs>
+      <rect width="320" height="180" fill="url(#bg)"/>
+      <circle cx="${x1}" cy="${y1}" r="58" fill="${palette[1]}" opacity="0.34" filter="url(#soft)"/>
+      <circle cx="${x2}" cy="${y2}" r="74" fill="${palette[1]}" opacity="0.18" filter="url(#soft)"/>
+      <path d="M-20 145 C 55 90, 108 190, 178 118 S 280 71, 348 111" fill="none" stroke="${palette[1]}" stroke-width="12" opacity="0.36"/>
+      <path d="M0 32 H320 M0 64 H320 M0 96 H320 M0 128 H320" stroke="#ffffff" stroke-width="1" opacity="0.07"/>
+      <rect x="18" y="18" width="112" height="28" rx="14" fill="#020617" opacity="0.62"/>
+      <text x="34" y="37" fill="#f8fafc" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">${topic}</text>
+    </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
 function formatScore(breakdown) {
@@ -251,31 +296,39 @@ function initCharts() {
 }
 
 async function startSession() {
-  const s = await api("/api/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ algorithm: state.algorithm }),
-  });
-  state.sessionId = s.session_id;
-  state.lastPick = null;
-  document.getElementById("impressions").textContent = "0";
-  document.getElementById("clicks").textContent = "0";
-  document.getElementById("ctr").textContent = "0%";
-  document.getElementById("items").innerHTML = "";
-  document.getElementById("why-pick").className = "why-pick-empty";
-  document.getElementById("why-pick").textContent =
-    "Click an item to see the bandit's score breakdown.";
-  state.rewardChart.data.labels = [];
-  state.rewardChart.data.datasets[0].data = [];
-  state.rewardChart.update();
-  state.weightsChart.data.datasets[0].data = state.featureLabels.map(() => 0);
-  state.weightsChart.data.datasets[0].stds = [];
-  state.weightsChart.update();
-  await loadFeed();
+  const refreshButton = document.getElementById("restart-btn");
+  refreshButton.disabled = true;
+  refreshButton.textContent = "Refreshing...";
+  try {
+    const s = await api("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ algorithm: state.algorithm }),
+    });
+    state.sessionId = s.session_id;
+    state.lastPick = null;
+    document.getElementById("impressions").textContent = "0";
+    document.getElementById("clicks").textContent = "0";
+    document.getElementById("ctr").textContent = "0%";
+    document.getElementById("items").innerHTML = "";
+    document.getElementById("why-pick").className = "why-pick-empty";
+    document.getElementById("why-pick").textContent =
+      "Click an item to see the bandit's score breakdown.";
+    state.rewardChart.data.labels = [];
+    state.rewardChart.data.datasets[0].data = [];
+    state.rewardChart.update();
+    state.weightsChart.data.datasets[0].data = state.featureLabels.map(() => 0);
+    state.weightsChart.data.datasets[0].stds = [];
+    state.weightsChart.update();
+    await loadFeed(state.batchSize);
+  } finally {
+    refreshButton.disabled = false;
+    refreshButton.textContent = "Fresh articles";
+  }
 }
 
-async function loadFeed() {
-  const data = await api(`/api/feed/${state.sessionId}`);
+async function loadFeed(k = state.batchSize) {
+  const data = await api(`/api/feed/${state.sessionId}?k=${k}`);
   const container = document.getElementById("items");
   data.items.forEach((it) => container.appendChild(renderItem(it)));
 }
@@ -285,16 +338,19 @@ function renderItem(item) {
   div.className = "item";
   div.dataset.itemId = item.id;
   div.innerHTML = `
-    <div class="item-title">${escapeHtml(item.title)}</div>
-    <div class="item-meta">rank #${item.rank + 1} · score ${formatScore(item.score_breakdown)} · ${escapeHtml(item.source)}</div>
-    <div class="item-tags">
-      <span class="tag">${escapeHtml(item.dominant_topic)}</span>
-      <span class="tag">${escapeHtml(item.length_bucket)}</span>
-    </div>
-    <div class="item-snippet">${escapeHtml(item.snippet)}</div>
-    <div class="item-actions">
-      <button class="like" data-reward="1">\u{1F44D} Click</button>
-      <button class="skip" data-reward="0">Skip</button>
+    <img class="item-image" src="${articleImageSrc(item)}" alt="${escapeHtml(item.dominant_topic)} article artwork" loading="lazy">
+    <div class="item-body">
+      <div class="item-title">${escapeHtml(item.title)}</div>
+      <div class="item-meta">rank #${item.rank + 1} · score ${formatScore(item.score_breakdown)} · ${escapeHtml(item.source)}</div>
+      <div class="item-tags">
+        <span class="tag">${escapeHtml(item.dominant_topic)}</span>
+        <span class="tag">${escapeHtml(item.length_bucket)}</span>
+      </div>
+      <div class="item-snippet">${escapeHtml(item.snippet)}</div>
+      <div class="item-actions">
+        <button class="like" data-reward="1">\u{1F44D} Click</button>
+        <button class="skip" data-reward="0">Skip</button>
+      </div>
     </div>
   `;
   div.querySelectorAll("button").forEach((b) => {
@@ -306,6 +362,11 @@ function renderItem(item) {
 }
 
 async function recordEvent(item, reward, el) {
+  if (el.dataset.pending === "true") return;
+  el.dataset.pending = "true";
+  el.querySelectorAll("button").forEach((button) => {
+    button.disabled = true;
+  });
   state.lastPick = item;
   el.classList.add(reward ? "flash-good" : "flash-bad");
   setTimeout(() => el.remove(), 380);

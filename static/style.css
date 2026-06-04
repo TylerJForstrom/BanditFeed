@@ -67,6 +67,11 @@ select,
   cursor: pointer;
 }
 
+.controls button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .controls button:hover,
 select:hover {
   border-color: var(--accent);
@@ -120,17 +125,46 @@ h3 {
   color: var(--text-dim);
 }
 
+#items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
 .item {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 0.85rem 1rem;
-  margin-bottom: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+  overflow: hidden;
   transition: border-color 0.2s ease;
 }
 .item:hover { border-color: #444c56; }
 
-.item-title { font-weight: 600; margin-bottom: 0.25rem; }
+.item-image {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: block;
+  object-fit: cover;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.item-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 0.8rem 0.9rem 0.9rem;
+}
+
+.item-title {
+  font-weight: 700;
+  line-height: 1.3;
+  margin-bottom: 0.35rem;
+}
 .item-meta {
   font-size: 0.75rem;
   color: var(--text-dim);
@@ -140,7 +174,11 @@ h3 {
 .item-snippet {
   color: var(--text-dim);
   margin-bottom: 0.6rem;
-  font-size: 0.9rem;
+  font-size: 0.84rem;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .item-tags {
@@ -162,6 +200,7 @@ h3 {
 .item-actions {
   display: flex;
   gap: 0.5rem;
+  margin-top: auto;
 }
 .item-actions button {
   flex: 1;
@@ -173,6 +212,10 @@ h3 {
   cursor: pointer;
   font-size: 0.85rem;
   font-family: inherit;
+}
+.item-actions button:disabled {
+  cursor: wait;
+  opacity: 0.55;
 }
 .item-actions .like:hover {
   background: rgba(63, 185, 80, 0.15);
@@ -269,4 +312,9 @@ h3 {
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; height: auto; }
   #feed, #viz { overflow-y: visible; max-height: none; }
+}
+
+@media (max-width: 640px) {
+  header, .controls { align-items: flex-start; flex-direction: column; }
+  #items { grid-template-columns: 1fr; }
 }
